@@ -1,37 +1,108 @@
 package net.kdt.pojavlaunch.profiles;
 
-import static net.kdt.pojavlaunch.extra.ExtraCore.getValue;
-
 import android.content.Context;
-import android.view.LayoutInflater;
+import android.os.Handler;
+import android.os.Looper;
 import android.widget.ExpandableListView;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
 
 import net.kdt.pojavlaunch.JMinecraftVersionList;
 import net.kdt.pojavlaunch.R;
 import net.kdt.pojavlaunch.extra.ExtraConstants;
+import net.kdt.pojavlaunch.extra.ExtraCore;
+import net.kdt.pojavlaunch.tasks.AsyncVersionList;
 
 public class VersionSelectorDialog {
-    public static void open(Context context, boolean hideCustomVersions, VersionSelectorListener listener) {
-        AlertDialog.Builder builder = new AlertDialog.Builder(context);
-        ExpandableListView expandableListView = (ExpandableListView) LayoutInflater.from(context)
-                .inflate(R.layout.dialog_expendable_list_view , null);
-        JMinecraftVersionList jMinecraftVersionList = (JMinecraftVersionList) getValue(ExtraConstants.RELEASE_TABLE);
-        JMinecraftVersionList.Version[] versionArray;
-        if(jMinecraftVersionList == null || jMinecraftVersionList.versions == null) versionArray = new JMinecraftVersionList.Version[0];
-        else versionArray = jMinecraftVersionList.versions;
-        VersionListAdapter adapter = new VersionListAdapter(versionArray, hideCustomVersions, context);
 
-        expandableListView.setAdapter(adapter);
-        builder.setView(expandableListView);
-        AlertDialog dialog = builder.show();
+    public static void open(
+            Context context,
+            boolean hideCustomVersions,
+            VersionSelectorListener listener
+    ) {
+        JMinecraftVersionList versionList =
+                (JMinecraftVersionList) ExtraCore.getValue(
+                        ExtraConstants.RELEASE_TABLE
+                );
 
-        expandableListView.setOnChildClickListener((parent, v1, groupPosition, childPosition, id) -> {
-            String version = adapter.getChild(groupPosition, childPosition);
-            listener.onVersionSelected(version, adapter.isSnapshotSelected(groupPosition));
-            dialog.dismiss();
-            return true;
-        });
+        if (versionList != null && versionList.versions != null
+                && versionList.versions.length > 0) {
+            showDialog(context, hideCustomVersions, listener, versionList);
+            return;
+        }
+
+        Toast.makeText(
+                context,
+                "Loading Minecraft versions...",
+                Toast.LENGTH_SHORT
+        ).show();
+
+        new AsyncVersionList().getVersionList(versions -> {
+            new Handler(Looper.getMainLooper()).post(() -> {
+                if (versions == null || versions.versions == null
+                        || versions.versions.length == 0) {
+                    Toast.makeText(
+                            context,
+                            "Could not load Minecraft versions. Check your internet connection.",
+                            Toast.LENGTH_LONG
+                    ).show();
+                    return;
+                }
+
+                ExtraCore.setValue(ExtraConstants.RELEASE_TABLE, versions);
+
+                showDialog(
+                        context,
+                        hideCustomVersions,
+                        listener,
+                        versions
+                );
+            });
+        }, false);
+    }
+
+    private static void showDialog(
+            Context context,
+            boolean hideCustomVersions,
+            VersionSelectorListener listener,
+            JMinecraftVersionList versionList
+    ) {
+        AlertDialog.Builder builder =
+                new AlertDialog.Builder(context);
+
+        ExpandableListView listView =
+                new ExpandableListView(context);
+
+        VersionListAdapter adapter = new VersionListAdapter(
+                versionList.versions,
+                hideCustomVersions,
+                context
+        );
+
+        listView.setAdapter(adapter);
+        builder.setTitle("Select Minecraft Version");
+        builder.setView(listView);
+
+        AlertDialog dialog = builder.create();
+
+        listView.setOnChildClickListener(
+                (parent, view, groupPosition, childPosition, id) -> {
+                    String version = adapter.getChild(
+                            groupPosition,
+                            childPosition
+                    );
+
+                    listener.onVersionSelected(
+                            version,
+                            adapter.isSnapshotSelected(groupPosition)
+                    );
+
+                    dialog.dismiss();
+                    return true;
+                }
+        );
+
+        dialog.show();
     }
 }

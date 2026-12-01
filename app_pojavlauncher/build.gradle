@@ -5,53 +5,7 @@ plugins {
 static def getDate() { return new Date().format('yyyyMMdd') }
 
 def getVersionName = {
-    // Get the last version tag, as well as the short head of the last commit
-    String TAG = ""
-    String semVer = "1.1.7"
-    // Used by the fallback for github actions
-    String TAG_PART_COMMIT = ""
-    String TAG_STRING
-
-    try {
-        TAG = providers.exec {
-            commandLine 'git', 'describe', '--tags'
-            ignoreExitValue = true
-        }.getStandardOutput().asText.get()
-    } catch (Exception e) {
-        e.printStackTrace()
-    }
-
-    // Fallback for action builds
-    if (TAG.toString().trim().isEmpty()) {
-        try {
-            TAG_PART_COMMIT = providers.exec {
-                commandLine 'git', 'describe', '--always', '--tags'
-                ignoreExitValue = true
-            }.getStandardOutput().asText.get()
-        } catch (Exception ignored) {
-        }
-    }
-
-
-    if(!TAG.isBlank()){
-        TAG_STRING = TAG
-    }else {
-        if(TAG_PART_COMMIT.isBlank()){
-             //Fallback no repo
-            return ("LOCAL-" + "${getDate()}")
-        }else {
-            // Used by github actions
-            TAG_STRING =  'amethyst-legacy-' + "${getDate()}" + "-" + TAG_PART_COMMIT.toString().trim()
-        }
-
-    }
-
-    def isRelease = project.gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') }
-    if(!isRelease){
-        return TAG_STRING.trim().replace("-g", "-") + "-" + "debug-" + semVer
-    }else {
-        return TAG_STRING.trim().replace("-g", "-") + "-" + "release-" + semVer
-    }
+    return "justicia-20260910-[7e5e21b]-v 3_openjdk"
 }
 
 def getCFApiKey = {
@@ -76,7 +30,6 @@ android {
     namespace 'net.kdt.pojavlaunch'
 
     compileSdk = 37
-
 
     signingConfigs {
         customDebug {
@@ -105,11 +58,10 @@ android {
         targetSdkVersion 34
         versionCode 10000000
         versionName getVersionName()
-        multiDexEnabled true //important
+        multiDexEnabled true
         resValue 'string', 'curseforge_api_key', getCFApiKey()
         externalNativeBuild {
             ndkBuild {
-                // Fix for Windows command line length limit
                 arguments "APP_SHORT_COMMANDS=true"
             }
         }
@@ -128,29 +80,28 @@ android {
             resValue 'string', 'storageProviderAuthorities', 'org.angelauramc.amethyst.scoped.gamefolder.debug'
             resValue 'string', 'shareProviderAuthority', 'org.angelauramc.amethyst.scoped.controlfolder.debug'
         }
+
         proguard {
             initWith debug
             minifyEnabled true
             shrinkResources true
         }
+
         proguardNoDebug {
             initWith proguard
             debuggable false
         }
 
         release {
-            // Don't set to true or java.awt will be a.a or something similar.
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig signingConfigs.customRelease
-            // defaultConfig already set
-            // multiDexEnabled = true
-            // debuggable = true
             resValue "string", "app_name", "MateLauncher"
             resValue "string", "app_short_name", "MateLauncher"
             resValue 'string', 'storageProviderAuthorities', 'org.angelauramc.amethyst.scoped.gamefolder'
             resValue 'string', 'application_package', 'org.angelauramc.amethyst'
         }
+
         gplay {
             initWith release
             signingConfig signingConfigs.googlePlayBuild
@@ -180,8 +131,6 @@ android {
     packagingOptions {
         jniLibs {
             useLegacyPackaging = true
-            // If you're debugging mesa libs, put them here, android will strip them
-            // and not properly link to source files, very smart android studio.
             keepDebugSymbols += ['**/libcutils.so']
             pickFirsts += ['**/libbytehook.so']
         }
@@ -199,17 +148,16 @@ android {
 
 afterEvaluate {
     def componentJars = [
-            ":forge_installer:jar",
-            ":arc_dns_injector:jar",
-            ":MioLibPatcher:jar",
-            ":jre_lwjgl3glfw:jar"
+        ":forge_installer:jar",
+        ":arc_dns_injector:jar",
+        ":MioLibPatcher:jar",
+        ":jre_lwjgl3glfw:jar"
     ]
 
     tasks.withType(com.android.build.gradle.tasks.MergeSourceSetFolders).configureEach { t ->
         t.dependsOn(componentJars)
     }
 
-    // Needed or else the release builds complain about undeclared dependencies
     tasks.matching { it.name.toLowerCase().contains("lint") }.configureEach { t ->
         t.dependsOn(componentJars)
     }
@@ -252,6 +200,6 @@ dependencies {
     implementation "net.java.dev.jna:jna:5.14.0@aar"
 
     implementation project(":androidnsbypass")
-
 }
+
 apply from: rootProject.file('gradle/prefab_bypass.gradle')

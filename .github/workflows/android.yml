@@ -1,30 +1,33 @@
-
-name: Android CI
+name: MateLauncher Android CI
 
 on:
-  pull_request:
-    branches-ignore:
-      - 'l10n_v3_openjdk'
-    types: [opened, reopened]
   push:
-    branches-ignore:
-      - 'l10n_v3_openjdk'
+    branches:
+      - matelauncher-integration
+
   workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
 
 jobs:
   build:
+    name: Build MateLauncher APK
     runs-on: ubuntu-22.04
+
     env:
       CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
 
     steps:
-      - name: Checkout
+      - name: Checkout MateLauncher
         uses: actions/checkout@v4
         with:
+          ref: matelauncher-integration
           submodules: recursive
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v3
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
@@ -39,31 +42,42 @@ jobs:
           branch: buildjre8
           name: jre8-pojav
 
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           validate-wrappers: false
           gradle-version: "9.6.1"
 
-      - name: Run scripts
+      - name: Prepare build
         run: |
+          chmod +x ./scripts/languagelist_updater.sh
           ./scripts/languagelist_updater.sh
           mkdir -p out
 
-      - name: Build Debug APK
+      - name: Build MateLauncher Debug APK
         run: |
-          gradle :app_pojavlauncher:assembleDebug
-          mv app_pojavlauncher/build/outputs/apk/debug/app_pojavlauncher-debug.apk out/app-debug.apk
+          gradle --no-daemon :app_pojavlauncher:assembleDebug
+
+      - name: Copy APK
+        run: |
+          set -e
+          APK_SOURCE="app_pojavlauncher/build/outputs/apk/debug/app_pojavlauncher-debug.apk"
+          test -s "$APK_SOURCE"
+          cp "$APK_SOURCE" out/MateLauncher-debug.apk
 
       - name: Generate MD5
         run: |
-          md5sum out/app-debug.apk > out/app-debug.md5
+          md5sum out/MateLauncher-debug.apk > out/MateLauncher-debug.md5
 
       - name: Verify APK
         run: |
           set -e
-          APK="out/app-debug.apk"
 
+          APK="out/MateLauncher-debug.apk"
+
+          echo "Checking APK file..."
           test -s "$APK"
+
           echo "Checking APK archive..."
           unzip -t "$APK"
 
@@ -80,11 +94,15 @@ jobs:
           echo "Reading APK package information..."
           "$AAPT" dump badging "$APK" | head -n 10
 
-          echo "APK verification completed."
+          echo "APK verification completed successfully."
 
-      - name: Upload Debug APK
+      - name: Upload MateLauncher APK
         uses: actions/upload-artifact@v4
         with:
           name: MateLauncher-debug
-          path: out/app-debug.*
+          path: |
+            out/MateLauncher-debug.apk
+            out/MateLauncher-debug.md5
+          if-no-files-found: error
+          retention-days: 14
           

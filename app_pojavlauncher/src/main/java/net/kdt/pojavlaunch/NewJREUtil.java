@@ -27,180 +27,376 @@ import java.util.Arrays;
 import java.util.List;
 
 public class NewJREUtil {
-    private static boolean checkInternalRuntime(AssetManager assetManager, InternalRuntime internalRuntime) {
-        String launcher_runtime_version;
-        String installed_runtime_version = MultiRTUtils.readInternalRuntimeVersion(internalRuntime.name);
+
+    private static boolean checkInternalRuntime(
+            AssetManager assetManager,
+            InternalRuntime internalRuntime) {
+
+        String launcherVersion;
+        String installedVersion =
+                MultiRTUtils.readInternalRuntimeVersion(internalRuntime.name);
+
         try {
-            launcher_runtime_version = Tools.read(assetManager.open(internalRuntime.path+"/version"));
-        }catch (IOException exc) {
-            //we don't have a runtime included!
-            //if we have one installed -> return true -> proceed (no updates but the current one should be functional)
-            //if we don't -> return false -> Cannot find compatible Java runtime
-            return installed_runtime_version != null;
+            launcherVersion = Tools.read(
+                    assetManager.open(internalRuntime.path + "/version")
+            );
+        } catch (IOException e) {
+            return installedVersion != null;
         }
-        // this implicitly checks for null, so it will unpack the runtime even if we don't have one installed
-        if(!launcher_runtime_version.equals(installed_runtime_version))
-            return unpackInternalRuntime(assetManager, internalRuntime, launcher_runtime_version);
-        else return true;
+
+        if (!launcherVersion.equals(installedVersion)) {
+            return unpackInternalRuntime(
+                    assetManager,
+                    internalRuntime,
+                    launcherVersion
+            );
+        }
+
+        return true;
     }
 
-    private static boolean unpackInternalRuntime(AssetManager assetManager, InternalRuntime internalRuntime, String version) {
+    private static boolean unpackInternalRuntime(
+            AssetManager assetManager,
+            InternalRuntime internalRuntime,
+            String version) {
+
         try {
             MultiRTUtils.installRuntimeNamedBinpack(
-                    assetManager.open(internalRuntime.path+"/universal.tar.xz"),
-                    assetManager.open(internalRuntime.path+"/bin-" + archAsString(Tools.DEVICE_ARCHITECTURE) + ".tar.xz"),
-                    internalRuntime.name, version);
+                    assetManager.open(internalRuntime.path + "/universal.tar.xz"),
+                    assetManager.open(
+                            internalRuntime.path + "/bin-"
+                                    + archAsString(Tools.DEVICE_ARCHITECTURE)
+                                    + ".tar.xz"
+                    ),
+                    internalRuntime.name,
+                    version
+            );
+
             MultiRTUtils.postPrepare(internalRuntime.name);
             return true;
-        }catch (IOException e) {
+
+        } catch (IOException e) {
             Log.e("NewJREAuto", "Internal JRE unpack failed", e);
             return false;
         }
     }
 
     private static InternalRuntime getInternalRuntime(Runtime runtime) {
-        for(InternalRuntime internalRuntime : InternalRuntime.values()) {
-            if(internalRuntime.name.equals(runtime.name)) return internalRuntime;
+        if (runtime == null) return null;
+
+        for (InternalRuntime item : InternalRuntime.values()) {
+            if (item.name.equals(runtime.name)) {
+                return item;
+            }
         }
+
         return null;
     }
 
-    private static MathUtils.RankedValue<Runtime> getNearestInstalledRuntime(int targetVersion) {
+    private static MathUtils.RankedValue<Runtime> getNearestInstalledRuntime(
+            int targetVersion) {
+
         List<Runtime> runtimes = MultiRTUtils.getInstalledRuntimes();
-        return MathUtils.findNearestPositive(targetVersion, runtimes, (runtime)->runtime.javaVersion);
+
+        return MathUtils.findNearestPositive(
+                targetVersion,
+                runtimes,
+                runtime -> runtime.javaVersion
+        );
     }
 
-    private static MathUtils.RankedValue<InternalRuntime> getNearestInternalRuntime(int targetVersion) {
-        List<InternalRuntime> runtimeList = Arrays.asList(InternalRuntime.values());
-        return MathUtils.findNearestPositive(targetVersion, runtimeList, (runtime)->runtime.majorVersion);
+    private static MathUtils.RankedValue<InternalRuntime> getNearestInternalRuntime(
+            int targetVersion) {
+
+        return MathUtils.findNearestPositive(
+                targetVersion,
+                Arrays.asList(InternalRuntime.values()),
+                runtime -> runtime.majorVersion
+        );
     }
 
+    private static Runtime getInstalledExactRuntime(int version) {
+        for (Runtime runtime : MultiRTUtils.getInstalledRuntimes()) {
+            if (runtime.javaVersion == version) {
+                return runtime;
+            }
+        }
 
-    /** @return true if everything is good, false otherwise.  */
-    public static boolean installNewJreIfNeeded(Activity activity, JMinecraftVersionList.Version versionInfo) {
-        //Now we have the reliable information to check if our runtime settings are good enough
-        if (versionInfo.javaVersion == null || versionInfo.javaVersion.component.equalsIgnoreCase("jre-legacy"))
-            return true;
+        return null;
+    }
 
-        int gameRequiredVersion = versionInfo.javaVersion.majorVersion;
+    private static int getRequiredJavaVersion(JMinecraftVersionList.Version info) {
+
+        if (info.javaVersion != null) {
+            if (info.javaVersion.component != null
+                    && info.javaVersion.component.equalsIgnoreCase("jre-legacy")) {
+                return 8;
+            }
+
+            if (info.javaVersion.majorVersion > 0) {
+                return info.javaVersion.majorVersion;
+            }
+        }
+
+        // Fallback for old version metadata without javaVersion.
+        String id = info.id;
+
+        if (id == null) return 8;
+
+        try {
+            String[] parts = id.split("\\.");
+            int major = Integer.parseInt(parts[0]);
+
+            if (major == 1 && parts.length >= 2) {
+                int minor = Integer.parseInt(parts[1]);
+
+                if (minor < 17) return 8;
+
+                if (minor == 20 && parts.length >= 3) {
+                    int patch = Integer.parseInt(parts[2]);
+                    return patch >= 5 ? 21 : 17;
+                }
+
+                if (minor >= 21) return 21;
+
+                return 17;
+            }
+        } catch (Exception ignored) {
+        }
+
+        return 8;
+    }
+
+    public static boolean installNewJreIfNeeded(
+            Activity activity,
+            JMinecraftVersionList.Version versionInfo) {
+
+        int requiredJava = getRequiredJavaVersion(versionInfo);
+
+        boolean legacyJava = requiredJava == 8;
 
         LauncherProfiles.load();
-        AssetManager assetManager = activity.getAssets();
-        MinecraftProfile minecraftProfile = LauncherProfiles.getCurrentProfile();
-        String profileRuntime = Tools.getSelectedRuntime(minecraftProfile);
-        Runtime runtime = MultiRTUtils.read(profileRuntime);
-        // Partly trust the user with his own selection, if the game can even try to run in this case
-        if (runtime.javaVersion >= gameRequiredVersion) {
-            // Check whether the selection is an internal runtime
-            InternalRuntime internalRuntime = getInternalRuntime(runtime);
-            // If it is, check if updates are available from the APK file
-            if (internalRuntime != null) {
-                // Not calling showRuntimeFail on failure here because we did, technically, find the compatible runtime
-                return checkInternalRuntime(assetManager, internalRuntime);
-            }
-            return true;
+
+        AssetManager assets = activity.getAssets();
+
+        MinecraftProfile profile = LauncherProfiles.getCurrentProfile();
+
+        String selectedRuntimeName = Tools.getSelectedRuntime(profile);
+
+        Runtime selectedRuntime = null;
+
+        if (selectedRuntimeName != null) {
+            selectedRuntime = MultiRTUtils.read(selectedRuntimeName);
         }
 
-        // If the runtime version selected by the user is not appropriate for this version (which means the game won't run at all)
-        // automatically pick from either an already installed runtime, or a runtime packed with the launcher
-        MathUtils.RankedValue<?> nearestInstalledRuntime = getNearestInstalledRuntime(gameRequiredVersion);
-        MathUtils.RankedValue<?> nearestInternalRuntime = getNearestInternalRuntime(gameRequiredVersion);
+        // Keep the selected runtime if it is compatible.
+        if (selectedRuntime != null) {
+            boolean compatible;
 
-        MathUtils.RankedValue<?> selectedRankedRuntime = MathUtils.objectMin(
-                nearestInternalRuntime, nearestInstalledRuntime, (value)->value.rank
-        );
-
-        // Check if the selected runtime actually exists in the APK, else download it
-        // If it isn't InternalRuntime then it wasn't in the apk in the first place!
-        if (selectedRankedRuntime.value instanceof InternalRuntime)
-            if (!checkInternalRuntime(assetManager, (InternalRuntime) selectedRankedRuntime.value)) {
-                if (nearestInstalledRuntime == null) // If this was non-null then it would be a valid runtime and we can leave it be
-                    tryDownloadRuntime(activity, gameRequiredVersion);
-                // This means the internal runtime didn't extract so let's use installed instead
-                // This also refreshes it so after the runtime download, it can find the new runtime
-                selectedRankedRuntime = getNearestInstalledRuntime(gameRequiredVersion);
+            if (legacyJava) {
+                compatible = selectedRuntime.javaVersion == 8;
+            } else {
+                compatible = selectedRuntime.javaVersion >= requiredJava;
             }
 
+            if (compatible) {
+                InternalRuntime internal = getInternalRuntime(selectedRuntime);
 
-        // No possible selections
-        if(selectedRankedRuntime == null) {
-            showRuntimeFail(activity, versionInfo);
-            return false;
-        }
+                if (internal != null) {
+                    return checkInternalRuntime(assets, internal);
+                }
 
-        Object selected = selectedRankedRuntime.value;
-        String appropriateRuntime;
-        InternalRuntime internalRuntime;
-
-        // Perform checks on the picked runtime
-        if(selected instanceof Runtime) {
-            // If it's an already installed runtime, save its name and check if
-            // it's actually an internal one (just in case)
-            Runtime selectedRuntime = (Runtime) selected;
-            appropriateRuntime = selectedRuntime.name;
-            internalRuntime = getInternalRuntime(selectedRuntime);
-        } else if (selected instanceof InternalRuntime) {
-            // If it's an internal runtime, set it's name as the appropriate one.
-            internalRuntime = (InternalRuntime) selected;
-            appropriateRuntime = internalRuntime.name;
-        } else {
-            throw new RuntimeException("Unexpected type of selected: "+selected.getClass().getName());
-        }
-
-        // If it turns out the selected runtime is actually an internal one, attempt automatic installation or update
-        if(internalRuntime != null && !checkInternalRuntime(assetManager, internalRuntime)) {
-            // Not calling showRuntimeFail here because we did, technically, find the compatible runtime
-            return false;
-        }
-
-        minecraftProfile.javaDir = Tools.LAUNCHERPROFILES_RTPREFIX + appropriateRuntime;
-        LauncherProfiles.write();
-        return true;
-    }
-
-    private static void showRuntimeFail(Activity activity, JMinecraftVersionList.Version verInfo) {
-        Tools.dialogOnUiThread(activity, activity.getString(R.string.global_error),
-                activity.getString(R.string.multirt_nocompatiblert, verInfo.javaVersion.majorVersion));
-    }
-
-    public static boolean isJavaVersionAvailableForDownload(int version) {
-        for (ExternalRuntime javaVersion : ExternalRuntime.values()) {
-            if (javaVersion.majorVersion == version) {
                 return true;
             }
         }
+
+        // Legacy Minecraft versions require Java 8.
+        if (legacyJava) {
+            Runtime java8 = getInstalledExactRuntime(8);
+
+            if (java8 == null) {
+                try {
+                    tryDownloadRuntime(activity, 8);
+                } catch (Exception e) {
+                    Log.e("NewJREAuto", "Java 8 download failed", e);
+                    showRuntimeFail(activity, 8);
+                    return false;
+                }
+
+                java8 = getInstalledExactRuntime(8);
+            }
+
+            if (java8 == null) {
+                showRuntimeFail(activity, 8);
+                return false;
+            }
+
+            profile.javaDir = Tools.LAUNCHERPROFILES_RTPREFIX + java8.name;
+            LauncherProfiles.write();
+
+            return true;
+        }
+
+        // Find the nearest compatible installed or bundled Java runtime.
+        MathUtils.RankedValue<Runtime> installed =
+                getNearestInstalledRuntime(requiredJava);
+
+        MathUtils.RankedValue<InternalRuntime> internal =
+                getNearestInternalRuntime(requiredJava);
+
+        MathUtils.RankedValue<?> selected =
+                MathUtils.objectMin(
+                        internal,
+                        installed,
+                        value -> value.rank
+                );
+
+        // If no runtime is available, try downloading the required version.
+        if (selected == null) {
+            if (isJavaVersionAvailableForDownload(requiredJava)) {
+                try {
+                    tryDownloadRuntime(activity, requiredJava);
+                    installed = getNearestInstalledRuntime(requiredJava);
+
+                    if (installed != null) {
+                        selected = installed;
+                    }
+                } catch (Exception e) {
+                    Log.e("NewJREAuto", "Java runtime download failed", e);
+                }
+            }
+        }
+
+        if (selected == null) {
+            showRuntimeFail(activity, requiredJava);
+            return false;
+        }
+
+        String runtimeName;
+        InternalRuntime selectedInternal = null;
+
+        if (selected.value instanceof Runtime) {
+            Runtime runtime = (Runtime) selected.value;
+
+            runtimeName = runtime.name;
+            selectedInternal = getInternalRuntime(runtime);
+
+        } else if (selected.value instanceof InternalRuntime) {
+            selectedInternal = (InternalRuntime) selected.value;
+            runtimeName = selectedInternal.name;
+
+        } else {
+            showRuntimeFail(activity, requiredJava);
+            return false;
+        }
+
+        if (selectedInternal != null) {
+            if (!checkInternalRuntime(assets, selectedInternal)) {
+                showRuntimeFail(activity, requiredJava);
+                return false;
+            }
+        }
+
+        profile.javaDir = Tools.LAUNCHERPROFILES_RTPREFIX + runtimeName;
+        LauncherProfiles.write();
+
+        return true;
+    }
+
+    private static void showRuntimeFail(Activity activity, int version) {
+        Tools.dialogOnUiThread(
+                activity,
+                activity.getString(R.string.global_error),
+                activity.getString(
+                        R.string.multirt_nocompatiblert,
+                        version
+                )
+        );
+    }
+
+    public static boolean isJavaVersionAvailableForDownload(int version) {
+        for (ExternalRuntime runtime : ExternalRuntime.values()) {
+            if (runtime.majorVersion == version) {
+                return true;
+            }
+        }
+
         return false;
     }
 
-    private static String getJreSource(int javaVersion, String arch){
-        return String.format("https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre%1$s/jre%1$s-android-%2$s.tar.xz", javaVersion, arch);
+    private static String getJreSource(int javaVersion, String arch) {
+        return String.format(
+                "https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre%1$s/jre%1$s-android-%2$s.tar.xz",
+                javaVersion,
+                arch
+        );
     }
-    /**
-     * @return whether installation was successful or not
-     */
-    private static void tryDownloadRuntime(Context activity, int javaVersion){
-        if (!isOnline(activity)) throw new RuntimeException(activity.getString(R.string.multirt_no_internet));
+
+    private static void tryDownloadRuntime(Context activity, int javaVersion) {
+
+        if (!isOnline(activity)) {
+            throw new RuntimeException(
+                    activity.getString(R.string.multirt_no_internet)
+            );
+        }
+
         String arch = archAsString(getDeviceArchitecture());
-        // Checks for using this method
-        if (!isJavaVersionAvailableForDownload(javaVersion)) throw new RuntimeException("This is not an available JRE version");
-        if ((getDeviceArchitecture() == Architecture.ARCH_X86 && javaVersion >= 21)) throw new RuntimeException("x86 is not supported on Java"+javaVersion);
+
+        if (!isJavaVersionAvailableForDownload(javaVersion)) {
+            throw new RuntimeException(
+                    "Java " + javaVersion + " is not available for download"
+            );
+        }
+
+        if (getDeviceArchitecture() == Architecture.ARCH_X86
+                && javaVersion >= 21) {
+            throw new RuntimeException(
+                    "x86 is not supported on Java " + javaVersion
+            );
+        }
+
+        File outputFile = new File(
+                Tools.DIR_CACHE,
+                String.format("jre%s-android-%s.tar.xz", javaVersion, arch)
+        );
+
         try {
-            File outputFile = new File(Tools.DIR_CACHE, String.format("jre%s-android-%s.tar.xz", javaVersion, arch));
-            DownloaderProgressWrapper monitor = new DownloaderProgressWrapper(R.string.newdl_downloading_jre_runtime,
-                    ProgressLayout.UNPACK_RUNTIME);
+            DownloaderProgressWrapper monitor =
+                    new DownloaderProgressWrapper(
+                            R.string.newdl_downloading_jre_runtime,
+                            ProgressLayout.UNPACK_RUNTIME
+                    );
+
             monitor.extraString = Integer.toString(javaVersion);
+
             DownloadUtils.downloadFileMonitored(
                     getJreSource(javaVersion, arch),
                     outputFile,
                     null,
                     monitor
             );
-            String jreName = "External-" + javaVersion;
-            MultiRTUtils.installRuntimeNamed(NATIVE_LIB_DIR, new FileInputStream(outputFile), jreName);
-            MultiRTUtils.postPrepare(jreName);
-            outputFile.delete();
+
+            String runtimeName = "External-" + javaVersion;
+
+            try (FileInputStream input = new FileInputStream(outputFile)) {
+                MultiRTUtils.installRuntimeNamed(
+                        NATIVE_LIB_DIR,
+                        input,
+                        runtimeName
+                );
+            }
+
+            MultiRTUtils.postPrepare(runtimeName);
+
         } catch (IOException e) {
-            throw new RuntimeException("Failed to download Java "+javaVersion+" for "+arch, e);
+            throw new RuntimeException(
+                    "Failed to download Java " + javaVersion + " for " + arch,
+                    e
+            );
+        } finally {
+            if (outputFile.exists()) {
+                outputFile.delete();
+            }
         }
     }
 
@@ -208,9 +404,11 @@ public class NewJREUtil {
         JRE_17(17, "Internal-17", "components/jre-new"),
         JRE_21(21, "Internal-21", "components/jre-21"),
         JRE_25(25, "Internal-25", "components/jre-25");
+
         public final int majorVersion;
         public final String name;
         public final String path;
+
         InternalRuntime(int majorVersion, String name, String path) {
             this.majorVersion = majorVersion;
             this.name = name;
@@ -223,6 +421,7 @@ public class NewJREUtil {
         JRE_17(17, "External-17"),
         JRE_21(21, "External-21"),
         JRE_25(25, "External-25");
+
         public final int majorVersion;
         public final String name;
         public final String downloadLink;
@@ -231,11 +430,14 @@ public class NewJREUtil {
         ExternalRuntime(int majorVersion, String name) {
             this.majorVersion = majorVersion;
             this.name = name;
-            this.downloadLink = getJreSource(majorVersion, archAsString(getDeviceArchitecture()));
+            this.downloadLink = getJreSource(
+                    majorVersion,
+                    archAsString(getDeviceArchitecture())
+            );
         }
-        public void downloadRuntime(Context activity){
+
+        public void downloadRuntime(Context activity) {
             tryDownloadRuntime(activity, majorVersion);
         }
     }
-
 }

@@ -16,73 +16,150 @@ import net.kdt.pojavlaunch.Tools;
 import net.kdt.pojavlaunch.prefs.LauncherPreferences;
 
 import java.io.File;
-import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.FileReader;
 import java.io.IOException;
 
-/** Class getting the version list, and that's all really */
 public class AsyncVersionList {
 
-    public void getVersionList(@Nullable VersionDoneListener listener, boolean secondPass){
+    private static final String TAG = "AsyncVersionList";
+    private static final long CACHE_VALID_TIME = 86400000L;
+
+    public void getVersionList(@Nullable VersionDoneListener listener,
+                               boolean secondPass) {
         sExecutorService.execute(() -> {
-            File versionFile = new File(Tools.DIR_CACHE + "/version_list.json");
+            File versionFile = new File(
+                    Tools.DIR_CACHE,
+                    "version_list.json"
+            );
+
             JMinecraftVersionList versionList = null;
-            try{
-                if(!versionFile.exists() || (System.currentTimeMillis() > versionFile.lastModified() + 86400000 )){
-                    versionList = downloadVersionList(LauncherPreferences.PREF_VERSION_REPOS);
+
+            try {
+                if (!versionFile.exists()
+                        || System.currentTimeMillis()
+                        > versionFile.lastModified() + CACHE_VALID_TIME) {
+
+                    versionList = downloadVersionList(
+                            LauncherPreferences.PREF_VERSION_REPOS,
+                            versionFile
+                    );
                 }
-            }catch (Exception e){
-                Log.e("AsyncVersionList", "Refreshing version list failed :" + e);
-                e.printStackTrace();
+            } catch (Exception e) {
+                Log.e(TAG, "Version manifest refresh failed", e);
             }
 
-            // Fallback when no network or not needed
-            if (versionList == null) {
-                try {
-                    versionList = Tools.GLOBAL_GSON.fromJson(new JsonReader(new FileReader(versionFile)), JMinecraftVersionList.class);
-                } catch (FileNotFoundException e) {
-                    e.printStackTrace();
-                } catch (JsonIOException | JsonSyntaxException e) {
-                    e.printStackTrace();
-                    versionFile.delete();
-                    if(!secondPass)
-                        getVersionList(listener, true);
-                }
+            if (!isValidVersionList(versionList)) {
+                versionList = readCachedVersionList(versionFile);
             }
 
-            if(listener != null)
+            if (!isValidVersionList(versionList)
+                    && !secondPass) {
+                Log.w(TAG, "Retrying version manifest loading");
+
+                getVersionList(listener, true);
+                return;
+            }
+
+            if (!isValidVersionList(versionList)) {
+                Log.e(TAG, "Unable to load a valid Minecraft version manifest");
+                versionList = null;
+            }
+
+            if (listener != null) {
                 listener.onVersionDone(versionList);
+            }
         });
     }
 
+    private JMinecraftVersionList downloadVersionList(
+            String url,
+            File cacheFile) {
 
-    @SuppressWarnings("SameParameterValue")
-    private JMinecraftVersionList downloadVersionList(String mirror){
-        JMinecraftVersionList list = null;
-        try{
-            Log.i("ExtVL", "Syncing to external: " + mirror);
-            String jsonString = downloadString(mirror);
-            list = Tools.GLOBAL_GSON.fromJson(jsonString, JMinecraftVersionList.class);
-            Log.i("ExtVL","Downloaded the version list, len=" + list.versions.length);
+        try {
+            Log.i(TAG, "Downloading manifest: " + url);
 
-            // Then save the version list
-            //TODO make it not save at times ?
-            FileOutputStream fos = new FileOutputStream(Tools.DIR_CACHE + "/version_list.json");
-            fos.write(jsonString.getBytes());
-            fos.close();
+            String json = downloadString(url);
 
+            JMinecraftVersionList list =
+                    Tools.GLOBAL_GSON.fromJson(
+                            json,
+                            JMinecraftVersionList.class
+                    );
 
+            if (!isValidVersionList(list)) {
+                Log.e(TAG, "Downloaded manifest is invalid");
+                return null;
+            }
 
-        }catch (IOException e){
-            Log.e("AsyncVersionList", e.toString());
+            File parent = cacheFile.getParentFile();
+
+            if (parent != null && !parent.exists()
+                    && !parent.mkdirs()) {
+                Log.e(TAG, "Unable to create manifest cache directory");
+                return list;
+            }
+
+            try (FileOutputStream output =
+                         new FileOutputStream(cacheFile)) {
+                output.write(json.getBytes(
+                        java.nio.charset.StandardCharsets.UTF_8
+                ));
+                output.flush();
+            }
+
+            Log.i(TAG, "Manifest loaded: "
+                    + list.versions.length + " versions");
+
+            return list;
+
+        } catch (Exception e) {
+            Log.e(TAG, "Manifest download failed", e);
+            return null;
         }
-        return list;
     }
 
-    /** Basic listener, acting as a callback */
-    public interface VersionDoneListener{
+    private JMinecraftVersionList readCachedVersionList(
+            File versionFile) {
+
+        if (!versionFile.isFile() || !versionFile.canRead()) {
+            Log.w(TAG, "No readable cached manifest found");
+            return null;
+        }
+
+        try (FileReader reader = new FileReader(versionFile)) {
+            JMinecraftVersionList list =
+                    Tools.GLOBAL_GSON.fromJson(
+                            new JsonReader(reader),
+                            JMinecraftVersionList.class
+                    );
+
+            if (isValidVersionList(list)) {
+                Log.i(TAG, "Using cached manifest: "
+                        + list.versions.length + " versions");
+                return list;
+            }
+
+        } catch (IOException | JsonIOException | JsonSyntaxException e) {
+            Log.e(TAG, "Cached manifest is invalid", e);
+        }
+
+        if (versionFile.exists()) {
+            versionFile.delete();
+        }
+
+        return null;
+    }
+
+    private boolean isValidVersionList(
+            @Nullable JMinecraftVersionList list) {
+
+        return list != null
+                && list.versions != null
+                && list.versions.length > 0;
+    }
+
+    public interface VersionDoneListener {
         void onVersionDone(JMinecraftVersionList versions);
     }
-
 }
